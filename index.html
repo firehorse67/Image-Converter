@@ -102,6 +102,10 @@
   #dropzone .icon { font-size: 44px; line-height: 1; }
   #dropzone h2 { margin: 12px 0 4px; font-size: 1.05rem; font-weight: 600; }
   #dropzone p { margin: 0; color: var(--text-muted); font-size: .9rem; }
+  kbd {
+    font: inherit; font-size: .8em; padding: 1px 5px; border: 1px solid #cfd8dc;
+    border-bottom-width: 2px; border-radius: 4px; background: #fff;
+  }
   #fileInput { display: none; }
 
   /* Controls */
@@ -242,9 +246,10 @@
     <div id="dropzone" role="button" tabindex="0" aria-label="Drag images here or click to browse">
       <div class="icon">📷</div>
       <h2>Drag images here or click to browse</h2>
-      <p>PNG, JPG, and WebP · batch supported · files never leave your device</p>
+      <p>…or paste with <kbd>Ctrl</kbd>+<kbd>V</kbd> · PNG, JPG, WebP · batch supported · files never leave your device</p>
     </div>
     <input type="file" id="fileInput" multiple accept="image/png,image/jpeg,image/webp,image/*">
+    <p class="hint" id="skipNotice" style="display:none; color: var(--danger);" role="status"></p>
   </div>
 
   <!-- Conversion controls -->
@@ -383,6 +388,7 @@ const summary       = document.getElementById("summary");
 const fileList      = document.getElementById("fileList");
 const jszipHint     = document.getElementById("jszipHint");
 const zipError      = document.getElementById("zipError");
+const skipNotice    = document.getElementById("skipNotice");
 
 const resizeModeSelect   = document.getElementById("resizeModeSelect");
 const resizeValueControl  = document.getElementById("resizeValueControl");
@@ -437,12 +443,23 @@ function isPngOut() {
   return formatSelect.value === "image/png";
 }
 
-// Show/hide quality + flatten-color controls depending on the global format.
+// Enable the quality and flatten-colour controls when any card will use them.
+// Basing this on the global format alone left them greyed out when the global
+// format was PNG but a card was overridden to JPG, so that file could never get
+// a quality or background other than whatever had been set before.
 function syncControlVisibility() {
+  const outputs = items.length ? items.map(outMimeFor) : [formatSelect.value];
   // Quality is only meaningful for lossy formats (JPG/WebP).
-  qualityControl.classList.toggle("disabled", isPngOut());
+  const needQuality = outputs.some(m => m === "image/jpeg" || m === "image/webp");
   // Flatten color only matters when the target is JPG (no alpha channel).
-  bgControl.classList.toggle("disabled", formatSelect.value !== "image/jpeg");
+  const needFlatten = outputs.includes("image/jpeg");
+
+  qualityControl.classList.toggle("disabled", !needQuality);
+  bgControl.classList.toggle("disabled", !needFlatten);
+  // Really disable them too: the class only blocks the mouse, and the slider
+  // could still be reached and moved from the keyboard.
+  qualitySlider.disabled = busy || !needQuality;
+  bgColor.disabled = busy || !needFlatten;
 }
 
 function syncResizeVisibility() {
@@ -521,7 +538,9 @@ function calculateDimensions(srcW, srcH) {
 // ---- Loading files ----------------------------------------------------------
 
 function addFiles(fileArr) {
-  const images = Array.from(fileArr).filter(f => f.type.startsWith("image/"));
+  const all = Array.from(fileArr);
+  const images = all.filter(f => f.type.startsWith("image/"));
+  showSkipped(all.filter(f => !f.type.startsWith("image/")));
   if (images.length === 0) return;
 
   for (const file of images) {
@@ -543,6 +562,9 @@ function addFiles(fileArr) {
       status: "pending",
     };
     items.push(item);
+    // Append just this card. Rebuilding the whole list here used to re-create
+    // every existing thumbnail each time more files were added.
+    fileList.appendChild(buildCard(item));
 
     // Read the source dimensions for the preview card, then release the decoded
     // pixels immediately. We deliberately do NOT keep the bitmap alive until
@@ -556,7 +578,23 @@ function addFiles(fileArr) {
     }).catch(() => {});
   }
   controlsCard.style.display = "";
-  render();
+  updateSummary();
+  updateZipButton();
+  syncControlVisibility();
+}
+
+// Tell the user which dropped/pasted/chosen files were ignored, instead of
+// silently doing nothing. Set via textContent, so names need no escaping.
+function showSkipped(skipped) {
+  if (skipped.length === 0) {
+    skipNotice.style.display = "none";
+    return;
+  }
+  const names = skipped.slice(0, 3).map(f => f.name || "(unnamed)");
+  const more = skipped.length > 3 ? ` and ${skipped.length - 3} more` : "";
+  skipNotice.textContent =
+    `Skipped ${names.join(", ")}${more} — not a recognised image file.`;
+  skipNotice.style.display = "";
 }
 
 // ---- Conversion core --------------------------------------------------------
@@ -720,6 +758,14 @@ async function convertItem(item) {
     // Free the full-size canvas now rather than waiting for GC.
     canvas.width = canvas.height = 0;
 
+    // A browser asked for a format it can't encode doesn't fail: per spec it
+    // quietly returns a PNG instead. Without this check that PNG was saved as
+    // "photo.webp" and labelled "Download WebP". Safari has historically
+    // lacked a WebP encoder; Chrome and Firefox have one.
+    if (blob.type !== mime) {
+      throw new Error(`This browser can't create ${MIME_LABEL[mime]} files — choose another format`);
+    }
+
     // Release any previous output URL before replacing it.
     if (item.outURL) URL.revokeObjectURL(item.outURL);
 
@@ -753,6 +799,8 @@ function setBusy(on) {
   busy = on;
   for (const el of SETTINGS_CONTROLS) el.disabled = on;
   convertBtn.disabled = on;
+  // Re-apply quality/colour availability, which depends on more than `busy`.
+  syncControlVisibility();
   // Per-card format selects and remove buttons read `busy` when rendered.
   refreshCards();
 }
@@ -949,6 +997,7 @@ function wireCard(card, item) {
     renderItem(item);
     updateZipButton();
     updateSummary();
+    syncControlVisibility();
   });
 }
 
@@ -967,7 +1016,12 @@ function removeItem(id) {
   if (it.srcURL) URL.revokeObjectURL(it.srcURL);
   if (it.outURL) URL.revokeObjectURL(it.outURL);
   if (items.length === 0) controlsCard.style.display = "none";
-  render();
+  // Remove just this card; the others keep their thumbnails.
+  const card = fileList.querySelector(`.file-card[data-id="${id}"]`);
+  if (card) card.remove();
+  updateSummary();
+  updateZipButton();
+  syncControlVisibility();
 }
 
 function clearAll() {
@@ -977,8 +1031,9 @@ function clearAll() {
   }
   items = [];
   controlsCard.style.display = "none";
-  fileInput.value = "";
+  skipNotice.style.display = "none";
   render();
+  syncControlVisibility();
 }
 
 function updateSummary() {
@@ -1010,27 +1065,74 @@ dropzone.addEventListener("click", () => fileInput.click());
 dropzone.addEventListener("keydown", (e) => {
   if (e.key === "Enter" || e.key === " ") { e.preventDefault(); fileInput.click(); }
 });
-fileInput.addEventListener("change", (e) => addFiles(e.target.files));
-
-["dragenter", "dragover"].forEach(evt =>
-  dropzone.addEventListener(evt, (e) => { e.preventDefault(); dropzone.classList.add("dragover"); })
-);
-["dragleave", "drop"].forEach(evt =>
-  dropzone.addEventListener(evt, (e) => { e.preventDefault(); dropzone.classList.remove("dragover"); })
-);
-dropzone.addEventListener("drop", (e) => {
-  if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+fileInput.addEventListener("change", (e) => {
+  addFiles(e.target.files);
+  // Reset so picking the same file again (e.g. after removing it) still fires.
+  fileInput.value = "";
 });
 
-// Prevent the browser from navigating away if a file is dropped outside the zone.
+// Drop anywhere on the page. The drop zone is just the visible target; files
+// dropped elsewhere used to be silently ignored. dragenter/dragleave fire for
+// every child element crossed, so a depth counter tracks when the drag has
+// really left the window, to clear the highlight.
+const draggingFiles = (e) => !!e.dataTransfer && Array.from(e.dataTransfer.types).includes("Files");
+let dragDepth = 0;
+
+window.addEventListener("dragenter", (e) => {
+  if (!draggingFiles(e)) return;
+  dragDepth++;
+  dropzone.classList.add("dragover");
+});
+window.addEventListener("dragleave", (e) => {
+  if (!draggingFiles(e)) return;
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) dropzone.classList.remove("dragover");
+});
+// Always cancel dragover/drop, or the browser navigates away to the file.
 window.addEventListener("dragover", (e) => e.preventDefault());
-window.addEventListener("drop", (e) => e.preventDefault());
+window.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  dropzone.classList.remove("dragover");
+  if (e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+});
+
+// Paste images from the clipboard (Ctrl+V), e.g. straight after a screenshot.
+// Pasting ordinary text into the resize fields is left alone: we only act
+// when the clipboard actually holds files.
+window.addEventListener("paste", (e) => {
+  const cd = e.clipboardData;
+  if (!cd) return;
+  const files = Array.from(cd.items)
+    .filter(it => it.kind === "file")
+    .map(it => it.getAsFile())
+    .filter(Boolean);
+  if (files.length === 0) return;
+  e.preventDefault();
+
+  // Screenshots arrive as "image.png" every time, which makes a batch of them
+  // indistinguishable. Give each a timestamped name instead.
+  // Local time, not toISOString() (UTC), so the name matches the clock.
+  const d = new Date();
+  const two = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-` +
+                `${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+  const named = files.map((f, i) => {
+    const generic = !f.name || /^image\.\w+$/i.test(f.name);
+    if (!generic) return f;
+    const ext = MIME_EXT[f.type] || (f.type.split("/")[1] || "img");
+    const suffix = files.length > 1 ? `-${i + 1}` : "";
+    return new File([f], `pasted-${stamp}${suffix}.${ext}`, { type: f.type, lastModified: f.lastModified });
+  });
+  addFiles(named);
+});
 
 formatSelect.addEventListener("change", () => {
-  syncControlVisibility();
   // Changing the global format invalidates prior conversions, and clears any
   // per-file overrides, so the <select> in each card has to be rebuilt.
   for (const it of items) { it.outMime = null; resetItemOutput(it); }
+  // After clearing overrides, since control availability depends on them.
+  syncControlVisibility();
   refreshCards();
 });
 
