@@ -8,3 +8,8 @@ Thumbs.db
 *.swp
 .idea/
 .vscode/
+
+# Cloudflare / Wrangler local state
+.wrangler/
+node_modules/
+.dev.vars*

@@ -2,7 +2,7 @@
   "name": "Image Converter — PNG · JPG · WebP",
   "short_name": "Image Converter",
   "description": "Convert images between PNG, JPG, and WebP entirely in your browser. No uploads, no server, works offline.",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "any",

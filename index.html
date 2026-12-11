@@ -102,6 +102,11 @@
   #dropzone .icon { font-size: 44px; line-height: 1; }
   #dropzone h2 { margin: 12px 0 4px; font-size: 1.05rem; font-weight: 600; }
   #dropzone p { margin: 0; color: var(--text-muted); font-size: .9rem; }
+  .touch-only { display: none; }
+  @media (hover: none) and (pointer: coarse) {
+    .touch-only { display: inline; }
+    .pointer-only { display: none; }
+  }
   kbd {
     font: inherit; font-size: .8em; padding: 1px 5px; border: 1px solid #cfd8dc;
     border-bottom-width: 2px; border-radius: 4px; background: #fff;
@@ -196,6 +201,7 @@
     padding: 6px 12px; border: 1px solid var(--primary); border-radius: 8px;
   }
   .dl-link:hover { background: #e3f0ff; }
+  button.dl-link { background: none; cursor: pointer; font-family: inherit; }
   .per-file-fmt { font-size: .8rem; padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; }
   .remove-x {
     margin-left: auto; background: none; border: none; cursor: pointer; color: var(--text-muted);
@@ -243,12 +249,17 @@
 <main>
   <!-- Drop zone / picker -->
   <div class="card">
-    <div id="dropzone" role="button" tabindex="0" aria-label="Drag images here or click to browse">
+    <div id="dropzone" role="button" tabindex="0" aria-label="Choose images to convert">
       <div class="icon">📷</div>
-      <h2>Drag images here or click to browse</h2>
-      <p>…or paste with <kbd>Ctrl</kbd>+<kbd>V</kbd> · PNG, JPG, WebP · batch supported · files never leave your device</p>
+      <!-- Touch devices (phones, tablets) get wording that fits a tap rather
+           than a mouse; drag and Ctrl+V don't apply there. -->
+      <h2><span class="pointer-only">Drag images here or click to browse</span><span class="touch-only">Tap to choose images</span></h2>
+      <p><span class="pointer-only">…or paste with <kbd>Ctrl</kbd>+<kbd>V</kbd> · </span>PNG, JPG, WebP · batch supported · files never leave your device</p>
     </div>
-    <input type="file" id="fileInput" multiple accept="image/png,image/jpeg,image/webp,image/*">
+    <!-- Plain image/* on purpose: Safari on iPhone/iPad converts photos it picks
+         to the FIRST type in a restricted list, which used to be PNG — turning
+         every iPhone photo into a huge PNG. With image/* it hands over JPEGs. -->
+    <input type="file" id="fileInput" multiple accept="image/*">
     <p class="hint" id="skipNotice" style="display:none; color: var(--danger);" role="status"></p>
   </div>
 
@@ -363,6 +374,28 @@ const MIME_LABEL = {
   "image/jpeg": "JPG",
   "image/webp": "WebP",
 };
+
+// Output formats this browser can actually write. Safari on iPhone/iPad can't
+// encode WebP — asked for it, the canvas quietly hands back PNG — so formats
+// that fail this probe are left out of the menus entirely.
+function canEncode(mime) {
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 1;
+    return c.toDataURL(mime).startsWith(`data:${mime}`);
+  } catch { return false; }
+}
+const OUTPUT_MIMES = Object.keys(MIME_LABEL).filter(canEncode);
+
+// Phones and tablets can hand a converted file straight to another app
+// (Photos/Gallery, messaging, Drive) through the system share sheet.
+function canShareFiles() {
+  try {
+    return typeof navigator.share === "function" && typeof navigator.canShare === "function" &&
+      navigator.canShare({ files: [new File([""], "x.png", { type: "image/png" })] });
+  } catch { return false; }
+}
+const SHARE_FILES = canShareFiles();
 
 // Each item: { id, file, name, srcURL, srcSize, srcType, outMime|null (per-file override),
 //              blob|null, outURL|null, outSize|null, status }
@@ -934,11 +967,12 @@ function cardBody(item) {
   }[item.status];
 
   const dlHtml = item.status === "done"
-    ? `<a class="dl-link" href="${item.outURL}" download="${escapeHtml(item.outName)}">Download ${MIME_LABEL[item.outMimeUsed]}</a>`
+    ? `<a class="dl-link" href="${item.outURL}" download="${escapeHtml(item.outName)}">Download ${MIME_LABEL[item.outMimeUsed]}</a>` +
+      (SHARE_FILES ? `<button type="button" class="dl-link share-btn">Share</button>` : "")
     : "";
 
-  // Per-file format override select.
-  const fmtOptions = Object.keys(MIME_LABEL).map(m =>
+  // Per-file format override select (only formats this browser can write).
+  const fmtOptions = OUTPUT_MIMES.map(m =>
     `<option value="${m}" ${m === outMime ? "selected" : ""}>${MIME_LABEL[m]}</option>`
   ).join("");
 
@@ -999,6 +1033,27 @@ function wireCard(card, item) {
     updateSummary();
     syncControlVisibility();
   });
+  const share = card.querySelector(".share-btn");
+  if (share) share.addEventListener("click", () => shareItem(item));
+}
+
+// Opens the system share sheet with the converted file ("Save image" puts it in
+// the photo library on iPhone/iPad; Android offers Gallery, Drive, etc.).
+async function shareItem(item) {
+  if (!item.blob) return;
+  const file = new File([item.blob], item.outName, { type: item.blob.type });
+  try {
+    await navigator.share({ files: [file] });
+  } catch (err) {
+    // AbortError = the user closed the sheet; nothing to report.
+    if (err && err.name !== "AbortError") {
+      const actions = fileList.querySelector(`.file-card[data-id="${item.id}"] .file-actions`);
+      if (actions && !actions.querySelector(".share-error")) {
+        actions.insertAdjacentHTML("beforeend",
+          `<span class="status error share-error">Couldn't share — use Download instead</span>`);
+      }
+    }
+  }
 }
 
 function resetItemOutput(item) {
@@ -1214,6 +1269,13 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
     navigator.serviceWorker.register("sw.js").catch(() => { /* offline PWA is optional */ });
   });
 }
+
+// Drop output formats this browser can't write from the main menu; if the
+// default was one of them, fall back to the first format that works.
+for (const opt of [...formatSelect.options]) {
+  if (!OUTPUT_MIMES.includes(opt.value)) opt.remove();
+}
+if (!OUTPUT_MIMES.includes(formatSelect.value)) formatSelect.value = OUTPUT_MIMES[0];
 
 syncControlVisibility();
 syncResizeVisibility();

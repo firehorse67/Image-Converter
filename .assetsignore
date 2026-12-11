@@ -1,0 +1,23 @@
+# Files that must NOT be published to Cloudflare (gitignore syntax).
+# The assets directory is the repo root, so anything not part of the site is
+# listed here. Workers, unlike Pages, does not skip .git on its own: without
+# this line the whole git history would be publicly downloadable.
+.git
+.gitignore
+.assetsignore
+
+# Cloudflare / tooling
+wrangler.json
+wrangler.jsonc
+wrangler.toml
+.wrangler
+.dev.vars*
+node_modules
+package.json
+package-lock.json
+
+# Repo docs and local-only files
+README.md
+Image-Converter.desktop
+icons/generate_icons.py
+__pycache__

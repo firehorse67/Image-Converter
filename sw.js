@@ -5,15 +5,22 @@
  * http(s). This does NOT run under file:// — browsers refuse to register a
  * service worker from a file URL, and the app doesn't need it there anyway.
  *
- * Strategy: cache-first for the app shell (the HTML, manifest, icons, and the
- * vendored JSZip). Every asset is same-origin — the app makes no cross-origin
- * requests at all — so the whole thing caches cleanly with no opaque responses.
+ * Strategy:
+ *  - Page loads (navigations): network first, so a new version shows up as
+ *    soon as it's deployed; fall back to the cached page when offline.
+ *  - Everything else (manifest, icons, vendored JSZip): cache first.
+ * Every asset is same-origin — the app makes no cross-origin requests at all —
+ * so the whole thing caches cleanly with no opaque responses.
+ *
+ * The page is cached under "./" only. Hosts such as Cloudflare redirect
+ * /index.html to /, and a cached redirect served back for a navigation makes
+ * the browser refuse to show the page — so redirected responses are never
+ * cached, and any navigation inside our scope falls back to the cached "./".
  */
-const CACHE = "image-converter-v5";
+const CACHE = "image-converter-v6";
 
 const APP_SHELL = [
   "./",
-  "./index.html",
   "./manifest.webmanifest",
   "./vendor/jszip.min.js",
   "./icons/camera.svg",
@@ -39,23 +46,42 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+// Only plain, complete, same-origin answers are worth keeping.
+function cacheable(res) {
+  return res && res.ok && !res.redirected && res.type === "basic";
+}
+
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  // Only handle same-origin GETs from our shell; anything else goes straight to
-  // the network (in practice the app never makes cross-origin requests).
+  // Only handle same-origin GETs; anything else goes straight to the network
+  // (in practice the app never makes cross-origin requests).
   if (req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
+
+  if (req.mode === "navigate") {
+    event.respondWith(
+      fetch(req).then((res) => {
+        if (cacheable(res)) {
+          const copy = res.clone();
+          caches.open(CACHE).then((cache) => cache.put("./", copy));
+        }
+        return res;
+      }).catch(() =>
+        caches.match("./").then((cached) => cached || Response.error())
+      )
+    );
+    return;
+  }
 
   event.respondWith(
     caches.match(req).then((cached) => {
       if (cached) return cached;
       return fetch(req).then((res) => {
-        // Runtime-cache successful same-origin responses.
-        if (res && res.ok) {
+        if (cacheable(res)) {
           const copy = res.clone();
           caches.open(CACHE).then((cache) => cache.put(req, copy));
         }
         return res;
-      }).catch(() => cached);
+      });
     })
   );
 });

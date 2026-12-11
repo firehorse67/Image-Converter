@@ -1,0 +1,17 @@
+// Cloudflare Workers configuration: serves this folder as static assets.
+// There is no Worker script; Cloudflare serves the files directly, which costs
+// nothing. Workers Builds deploys automatically when `main` changes on GitHub.
+//
+// The assets directory is the repo root so that index.html stays where the
+// desktop launcher opens it from (file:///home/michael/Apps/Images/index.html).
+// .assetsignore keeps everything that isn't part of the site — above all the
+// .git folder, which Workers (unlike Pages) does not skip by itself — from
+// being published. _headers sets the security headers.
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "image-converter",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./"
+  }
+}
