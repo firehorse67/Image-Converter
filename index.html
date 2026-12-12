@@ -2,14 +2,15 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- Content-Security-Policy: makes "nothing leaves your machine" something the
-     browser enforces rather than a promise. connect-src 'none' blocks fetch,
-     XHR, WebSocket and beacons, so even injected code could not send image data
-     anywhere; form-action/base-uri/object-src close the other exfiltration and
-     hijack routes. Scripts may only come from this folder (vendor/jszip.min.js)
-     or the inline <script> below. Verified working under file:// and http(s).
+<!-- Content-Security-Policy: the browser refuses fetch, XHR, WebSocket and
+     beacons to anywhere except Google Analytics and Tag Manager, which the
+     hosted copy at goreyapps.com uses for visit statistics (analytics.js loads
+     nothing anywhere else). form-action/base-uri/object-src close the other
+     exfiltration and hijack routes. Scripts may only come from this folder
+     (vendor/jszip.min.js, analytics.js), the inline <script> below, or Tag
+     Manager. Verified working under file:// and http(s).
      If you add a feature that needs a new resource type, extend this first. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'none'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://*.googletagmanager.com; style-src 'unsafe-inline'; img-src 'self' blob: data: https://*.google-analytics.com https://*.googletagmanager.com; connect-src https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Image Converter — PNG · JPG · WebP</title>
 
@@ -37,6 +38,7 @@
      Note: no integrity= attribute here — SRI is not enforced for file:// URLs
      and is redundant for a same-origin file committed to the repo.
      To update: npm pack jszip@<version>, copy dist/jszip.min.js into vendor/. -->
+<script src="analytics.js"></script>
 <script src="vendor/jszip.min.js"></script>
 
 <style>
@@ -342,7 +344,8 @@
 </main>
 
 <footer>
-  Runs entirely offline · no server, no tracking, no uploads.
+  Runs entirely in your browser · no uploads, your images are never sent.<br>
+  The hosted site counts visits with Google Analytics; local copies don't.
 </footer>
 
 <script>

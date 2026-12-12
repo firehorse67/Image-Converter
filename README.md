@@ -68,8 +68,10 @@ Connected to Workers Builds, each push to `main` redeploys automatically. Deploy
 
 ## Privacy & security
 
-All processing is local to your browser. No account, no telemetry, no persistence between sessions, and no image data is ever transmitted. With JSZip vendored locally, the app makes **no network requests of any kind** — you can verify this with an open DevTools Network tab, or by running it with the machine offline.
+All processing is local to your browser. No account, no persistence between sessions, and no image data is ever transmitted.
 
-This is **enforced by the browser**, not just by design: a Content-Security-Policy in `index.html` sets `connect-src 'none'` (no fetch, XHR, WebSocket or beacon) and blocks forms, plugins, and scripts from anywhere but the app's own folder. Even code injected into the page could not send image data out. If you add a feature that needs a new kind of resource, extend the policy first.
+**Visit statistics on the hosted site only.** At [images.goreyapps.com](https://images.goreyapps.com), `analytics.js` loads Google Tag Manager (`GTM-T686C64L`), which counts page visits with Google Analytics. It never sees your images. Anywhere else, including a local copy opened from disk, a copy on `localhost` or your own server, `analytics.js` does nothing, so the app makes **no network requests of any kind**. You can verify this with an open DevTools Network tab, or by running it with the machine offline.
+
+A Content-Security-Policy in `index.html` (and `_headers`) blocks forms, plugins, and scripts from anywhere but the app's own folder and Tag Manager, and only lets fetch, XHR and beacons reach Google Analytics and Tag Manager. If you add a feature that needs a new kind of resource, extend the policy first.
 
 Filenames are HTML-escaped before display, so a file with markup in its name (e.g. `foo" onerror="….png`) renders as text rather than injecting attributes into the page.
