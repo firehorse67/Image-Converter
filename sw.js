@@ -9,19 +9,21 @@
  *  - Page loads (navigations): network first, so a new version shows up as
  *    soon as it's deployed; fall back to the cached page when offline.
  *  - Everything else (manifest, icons, vendored JSZip): cache first.
- * Every asset is same-origin — the app makes no cross-origin requests at all —
- * so the whole thing caches cleanly with no opaque responses.
+ * Every app asset is same-origin, so the whole thing caches cleanly with no
+ * opaque responses. (On goreyapps.com, analytics.js loads Google Tag Manager,
+ * which this worker leaves alone: it only handles same-origin requests.)
  *
  * The page is cached under "./" only. Hosts such as Cloudflare redirect
  * /index.html to /, and a cached redirect served back for a navigation makes
  * the browser refuse to show the page — so redirected responses are never
  * cached, and any navigation inside our scope falls back to the cached "./".
  */
-const CACHE = "image-converter-v6";
+const CACHE = "image-converter-v7";
 
 const APP_SHELL = [
   "./",
   "./manifest.webmanifest",
+  "./analytics.js",
   "./vendor/jszip.min.js",
   "./icons/camera.svg",
   "./icons/favicon.ico",
